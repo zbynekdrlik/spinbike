@@ -29,8 +29,18 @@ Owner decisions (ROZHODNUTÉ on #382, spec
 bikes are unnumbered (capacity only); a booking is BINDING at **09:00
 Europe/Bratislava on the class day**; the customer may cancel any time
 before that (a week ahead is fine), staff/admin always (with a refund when
-charged); reminder the day before at 18:00; "spinner" = active recurring slot
-OR spinning in the last **365** days (not 90 — spinning pauses in summer).
+charged); reminder the day before at 18:00.
+
+## "Spinner" = spinning IN THE APP, never history (#392)
+
+`db::spinner::is_spinner` (drives the home "Moje spinningy" card) is true
+ONLY for an active recurring slot (`ended_at IS NULL`) OR a non-cancelled
+booking dated `today_bratislava()` or later. The original #382 R7 rule (any
+booking or Spinning transaction in the last 365 days) was REVERSED by the
+owner on #392: it flagged 149/559 customers — Spinning-service rows are
+used for all kinds of desk sales — and showed them an EMPTY card ("nemas
+otravovat ... ktory nechodia na spining"). Never re-add a history clause;
+everyone keeps the discreet "Spinning" menu entry for booking.
 
 ## One place for every time rule — `crate::booking_rules`
 

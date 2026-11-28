@@ -1,42 +1,27 @@
-//! "Is this customer a spinner?" (#382 R7) — drives the "Moje spinningy"
-//! card at the top of the customer home; gym-only customers see no spinning.
+//! "Is this customer a spinner?" — drives the "Moje spinningy" card at the
+//! top of the customer home (#382 R7, narrowed by #392); everyone else sees
+//! no spinning card, only the discreet "Spinning" menu entry.
 
 use crate::db::error::Result;
 use sqlx::SqlitePool;
 
-/// How far back a spinning visit/booking still makes a customer a
-/// "spinner" (owner ROZHODNUTÉ on #382: 365 days, not 90 — spinning pauses
-/// over summer, so a 90-day window would drop every regular after the break).
-pub const SPINNER_LOOKBACK_DAYS: i64 = 365;
-
-/// Is `user_id` a spinner as of the gym-local `today`? True when the user has
-/// an ACTIVE recurring subscription, OR a non-cancelled spinning booking
-/// dated within the last [`SPINNER_LOOKBACK_DAYS`] days (or in the future),
-/// OR a non-voided Spinning transaction (identified by `services.kind`,
-/// never the admin-editable name — `service-kind.md`) created within that
-/// window. The transaction bound is the UTC instant of the window's first
-/// gym-local midnight (`bratislava_day_range_utc`), because
-/// `transactions.created_at` is a UTC instant column.
+/// Is `user_id` a spinner as of the gym-local `today`? True ONLY when the
+/// customer has spinning in the app right now: an ACTIVE recurring slot
+/// (`persistent_bookings.ended_at IS NULL`), OR a non-cancelled booking
+/// dated `today` or later. Spinning HISTORY — a past booking, a Spinning
+/// transaction — never counts (#392, owner directive 2026-11-28, reversing
+/// #382 R7's 365-day history rule, which flagged 149 of 559 customers and
+/// showed them an EMPTY card: "nemas otravovat informaciami o spiningu
+/// ktory nechodia na spining").
 pub async fn is_spinner(pool: &SqlitePool, user_id: i64, today: chrono::NaiveDate) -> Result<bool> {
-    let first_day = today - chrono::Duration::days(SPINNER_LOOKBACK_DAYS);
-    let since_utc = crate::util::bratislava_day_range_utc(first_day)
-        .0
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
     let spinner: i64 = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM persistent_bookings
                          WHERE user_id = ?1 AND ended_at IS NULL)
              OR EXISTS (SELECT 1 FROM bookings
-                         WHERE user_id = ?1 AND cancelled_at IS NULL AND date >= ?2)
-             OR EXISTS (SELECT 1 FROM transactions t
-                          JOIN services s ON s.id = t.service_id
-                         WHERE t.user_id = ?1 AND t.deleted_at IS NULL
-                           AND s.kind = ?3 AND t.created_at >= ?4)",
+                         WHERE user_id = ?1 AND cancelled_at IS NULL AND date >= ?2)",
     )
     .bind(user_id)
-    .bind(first_day.to_string())
-    .bind(spinbike_core::services::SPINNING_KIND)
-    .bind(since_utc)
+    .bind(today.to_string())
     .fetch_one(pool)
     .await?;
     Ok(spinner != 0)
