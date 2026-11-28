@@ -68,8 +68,12 @@ test.describe('Desk: seats customers freed (#391)', () => {
 
         const mine = await book(customerToken, slot);
         await cancel(customerToken, mine);
-        // A staff cancel of the same customer's booking must never show.
-        const staffs = await book(adminToken, slot, customer.user_id);
+        // A staff cancel (of another customer's booking) must never show. A
+        // second customer: staff re-booking THIS customer would make the
+        // staff action the newest one for that class, which hides the row by
+        // design (only the newest booking of a customer + class counts).
+        const other = await seedCustomerAccount(BASE_URL, 'freedo');
+        const staffs = await book(adminToken, slot, other.user_id);
         await cancel(adminToken, staffs);
 
         const ids = await freedIds(adminToken);
@@ -208,13 +212,10 @@ test('staff turn on seat-freed alerts on /staff/spinning (#391)', async ({ page,
     const cfg = await (await api('GET', '/api/push/config', staffToken)).json();
     expect(cfg.subscribed).toBe(true);
 
-    // Turn it off again from the same switch (and clean up the fake row).
-    const unsub = page.waitForResponse(
-        (resp) => resp.url().includes('/api/push/unsubscribe') && resp.request().method() === 'POST',
-    );
-    await page.locator('[data-testid="push-toggle-switch"]').click();
-    expect((await unsub).status()).toBe(200);
-    await expect(page.locator('[data-testid="push-toggle-off"]')).toBeVisible();
+    // Clean up the fake subscription row (the On -> Off switch itself is
+    // covered by push-notifications.spec.ts; the surface is the same component).
+    const unsub = await api('POST', '/api/push/unsubscribe', staffToken, { endpoint });
+    expect(unsub.status).toBe(200);
     const cfg2 = await (await api('GET', '/api/push/config', staffToken)).json();
     expect(cfg2.subscribed).toBe(false);
 
