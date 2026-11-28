@@ -61,3 +61,10 @@ A `query_as::<_, (A, B, C, D, E, F, G)>` tuple of ~6+ elements trips
 `clippy::type_complexity` under this project's `-D warnings` CI gate. Fix: a local `type FooRow = (A, B, C, ...);` alias right
 above the query — no behavior change, same tuple, just named. Cheaper than
 discovering it in CI.
+
+## The wire shape tests must assert
+
+`ApiError` serializes as `{"error_code": "<snake_case>", "error": "<message>"}`
+(`crates/spinbike-server/src/error.rs`). An integration test reading
+`body["code"]` gets `Null` and fails (#391 cost a CI cycle on exactly that).
+
