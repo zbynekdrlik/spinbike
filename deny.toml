@@ -42,4 +42,23 @@ ignore = [
     # Re-check when web-push / jwt-simple move to elliptic-curve 0.14
     # (`cargo tree -i crypto-bigint`), then drop this ignore. (#389, 2026-10-25)
     "RUSTSEC-2026-0387",
+    # RUSTSEC-2026-0459 — bundled SQLite < 3.54.0 can return uninitialized
+    # page-cache memory when it opens a database together with a `-wal` file
+    # whose page size differs, i.e. a `-wal` written by a LESS TRUSTED party.
+    # libsqlite3-sys 0.30.1 arrives via sqlx-sqlite 0.8.6 (`^0.30.1`, the
+    # latest sqlx 0.8), so no patched version can be resolved. Exposure: the
+    # only databases opened are /opt/spinbike/{prod,dev}'s own files, mode 600
+    # owned by the service user that alone writes them (checked on the VPS
+    # 2026-11-28) — no other party can plant a `-wal`. Drop this ignore once
+    # sqlx ships a libsqlite3-sys with SQLite >= 3.54. (#391, 2026-11-28)
+    "RUSTSEC-2026-0459",
+    # RUSTSEC-2026-0543 / RUSTSEC-2026-0555 — chrono / chrono-tz flagged
+    # UNMAINTAINED (informational, no vulnerability, "no safe upgrade"). Every
+    # date/time path (sqlx's `chrono` feature, `util.rs`'s Europe/Bratislava
+    # helpers, the UI) is built on them; replacing them with jiff/time is a
+    # cross-cutting migration of its own, not something to fold into a
+    # feature PR. Re-check when sqlx offers a non-chrono time feature we
+    # adopt. (#391, 2026-11-28)
+    "RUSTSEC-2026-0543",
+    "RUSTSEC-2026-0555",
 ]

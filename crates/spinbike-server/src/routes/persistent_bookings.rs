@@ -73,7 +73,7 @@ async fn create(
 
 async fn end_persistent(
     State(state): State<AppState>,
-    _: StaffUser,
+    StaffUser(staff): StaffUser,
     Path((user_id, template_id)): Path<(i64, i64)>,
 ) -> Result<StatusCode, ApiError> {
     // End the subscription and cancel its future, still-cancellable (before
@@ -85,6 +85,8 @@ async fn end_persistent(
         user_id,
         template_id,
         crate::util::now_bratislava(),
+        // #391: staff ended it — never a customer-freed seat.
+        Some(staff.sub),
     )
     .await
     .map_err(internal_error)?;
@@ -134,7 +136,7 @@ async fn set_my_slots(
         return Err(super::bad_request("Unknown or inactive class template"));
     }
 
-    crate::db::persistent_bookings::set_subscriptions(
+    let change = crate::db::persistent_bookings::set_subscriptions(
         &state.pool,
         claims.sub,
         &body.template_ids,
@@ -142,6 +144,11 @@ async fn set_my_slots(
     )
     .await
     .map_err(internal_error)?;
+    // #391: seats the customer just freed by ending a slot — tell staff
+    // (off the request path; a push failure never fails the save).
+    if !change.cancelled_booking_ids.is_empty() {
+        crate::jobs::freed_seat_push::spawn_notify(&state, change.cancelled_booking_ids);
+    }
 
     // Materialise now (idempotent full sweep — the same call the staff POST
     // makes). A sweep failure must not undo the saved subscription: the

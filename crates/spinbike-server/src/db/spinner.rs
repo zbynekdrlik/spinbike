@@ -1,42 +1,27 @@
-//! "Is this customer a spinner?" (#382 R7) — drives the "Moje spinningy"
-//! card at the top of the customer home; gym-only customers see no spinning.
+//! "Is this customer a spinner?" — drives the "Moje spinningy" card at the
+//! top of the customer home (#382 R7, narrowed by #392); everyone else sees
+//! no spinning card, only the discreet "Spinning" menu entry.
 
 use crate::db::error::Result;
 use sqlx::SqlitePool;
 
-/// How far back a spinning visit/booking still makes a customer a
-/// "spinner" (owner ROZHODNUTÉ on #382: 365 days, not 90 — spinning pauses
-/// over summer, so a 90-day window would drop every regular after the break).
-pub const SPINNER_LOOKBACK_DAYS: i64 = 365;
-
-/// Is `user_id` a spinner as of the gym-local `today`? True when the user has
-/// an ACTIVE recurring subscription, OR a non-cancelled spinning booking
-/// dated within the last [`SPINNER_LOOKBACK_DAYS`] days (or in the future),
-/// OR a non-voided Spinning transaction (identified by `services.kind`,
-/// never the admin-editable name — `service-kind.md`) created within that
-/// window. The transaction bound is the UTC instant of the window's first
-/// gym-local midnight (`bratislava_day_range_utc`), because
-/// `transactions.created_at` is a UTC instant column.
+/// Is `user_id` a spinner as of the gym-local `today`? True ONLY when the
+/// customer has spinning in the app right now: an ACTIVE recurring slot
+/// (`persistent_bookings.ended_at IS NULL`), OR a non-cancelled booking
+/// dated `today` or later. Spinning HISTORY — a past booking, a Spinning
+/// transaction — never counts (#392, owner directive 2026-11-28, reversing
+/// #382 R7's 365-day history rule, which flagged 149 of 559 customers and
+/// showed them an EMPTY card: "nemas otravovat informaciami o spiningu
+/// ktory nechodia na spining").
 pub async fn is_spinner(pool: &SqlitePool, user_id: i64, today: chrono::NaiveDate) -> Result<bool> {
-    let first_day = today - chrono::Duration::days(SPINNER_LOOKBACK_DAYS);
-    let since_utc = crate::util::bratislava_day_range_utc(first_day)
-        .0
-        .format("%Y-%m-%d %H:%M:%S")
-        .to_string();
     let spinner: i64 = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM persistent_bookings
                          WHERE user_id = ?1 AND ended_at IS NULL)
              OR EXISTS (SELECT 1 FROM bookings
-                         WHERE user_id = ?1 AND cancelled_at IS NULL AND date >= ?2)
-             OR EXISTS (SELECT 1 FROM transactions t
-                          JOIN services s ON s.id = t.service_id
-                         WHERE t.user_id = ?1 AND t.deleted_at IS NULL
-                           AND s.kind = ?3 AND t.created_at >= ?4)",
+                         WHERE user_id = ?1 AND cancelled_at IS NULL AND date >= ?2)",
     )
     .bind(user_id)
-    .bind(first_day.to_string())
-    .bind(spinbike_core::services::SPINNING_KIND)
-    .bind(since_utc)
+    .bind(today.to_string())
     .fetch_one(pool)
     .await?;
     Ok(spinner != 0)
@@ -82,22 +67,42 @@ mod tests {
         chrono::NaiveDate::from_ymd_opt(2026, 10, 12).unwrap()
     }
 
-    /// The exact 365-day boundary. Window start = 2025-10-12 00:00
-    /// Europe/Bratislava (CEST) = 2025-10-11 22:00:00 UTC.
+    /// #392 (owner, reverses #382 R7): spinning HISTORY never makes a
+    /// spinner — a past Spinning transaction, even yesterday, shows no card.
     #[tokio::test]
-    async fn spinning_visit_counts_from_exactly_365_days_back() {
+    async fn past_spinning_transactions_do_not_make_a_spinner() {
         let pool = setup().await;
-        let outside = make_user(&pool, "out@test.com").await;
-        visit(&pool, outside, "group_class", "2025-10-11 21:59:59", false).await;
+        let uid = make_user(&pool, "hist@test.com").await;
+        visit(&pool, uid, "group_class", "2026-10-11 10:00:00", false).await;
+        visit(&pool, uid, "group_class", "2026-02-12 10:00:00", false).await;
         assert!(
-            !is_spinner(&pool, outside, today()).await.unwrap(),
-            "one second before the 365-day window"
+            !is_spinner(&pool, uid, today()).await.unwrap(),
+            "past Spinning transactions alone are not spinning in the app"
         );
-        let inside = make_user(&pool, "in@test.com").await;
-        visit(&pool, inside, "group_class", "2025-10-11 22:00:00", false).await;
+    }
+
+    /// #392: a past booking does not count; one from today on does.
+    #[tokio::test]
+    async fn only_bookings_from_today_on_count() {
+        let pool = setup().await;
+        let tid = create_template(&pool, 4, "18:00", 60, None, 10)
+            .await
+            .unwrap();
+        let past = make_user(&pool, "past@test.com").await;
+        create_booking(&pool, tid, "2026-10-11", past, None, "manual")
+            .await
+            .unwrap();
         assert!(
-            is_spinner(&pool, inside, today()).await.unwrap(),
-            "the first instant of the 365-day window"
+            !is_spinner(&pool, past, today()).await.unwrap(),
+            "yesterday's booking"
+        );
+        let now = make_user(&pool, "now@test.com").await;
+        create_booking(&pool, tid, "2026-10-12", now, None, "manual")
+            .await
+            .unwrap();
+        assert!(
+            is_spinner(&pool, now, today()).await.unwrap(),
+            "a booking today"
         );
     }
 
@@ -141,6 +146,15 @@ mod tests {
         assert!(
             is_spinner(&pool, recurring, today()).await.unwrap(),
             "recurring"
+        );
+        sqlx::query("UPDATE persistent_bookings SET ended_at = datetime('now') WHERE user_id = ?")
+            .bind(recurring)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            !is_spinner(&pool, recurring, today()).await.unwrap(),
+            "an ended slot does not count"
         );
     }
 }

@@ -29,8 +29,18 @@ Owner decisions (ROZHODNUTÉ on #382, spec
 bikes are unnumbered (capacity only); a booking is BINDING at **09:00
 Europe/Bratislava on the class day**; the customer may cancel any time
 before that (a week ahead is fine), staff/admin always (with a refund when
-charged); reminder the day before at 18:00; "spinner" = active recurring slot
-OR spinning in the last **365** days (not 90 — spinning pauses in summer).
+charged); reminder the day before at 18:00.
+
+## "Spinner" = spinning IN THE APP, never history (#392)
+
+`db::spinner::is_spinner` (drives the home "Moje spinningy" card) is true
+ONLY for an active recurring slot (`ended_at IS NULL`) OR a non-cancelled
+booking dated `today_bratislava()` or later. The original #382 R7 rule (any
+booking or Spinning transaction in the last 365 days) was REVERSED by the
+owner on #392: it flagged 149/559 customers — Spinning-service rows are
+used for all kinds of desk sales — and showed them an EMPTY card ("nemas
+otravovat ... ktory nechodia na spining"). Never re-add a history clause;
+everyone keeps the discreet "Spinning" menu entry for booking.
 
 ## One place for every time rule — `crate::booking_rules`
 
@@ -74,6 +84,19 @@ A new cancel site must go through this function with the right kind — a raw
 `UPDATE bookings SET cancelled_at` leaves `cancel_kind` NULL, which the
 materialiser treats as a permanent opt-out (safe, but wrong for a system
 cancel).
+
+## Customer-freed seats (#391) — `cancelled_by` tells customer from staff
+
+`db::freed_seats::CUSTOMER_FREED_SQL` = `cancelled_by = bookings.user_id AND
+cancel_kind IN ('customer','unsubscribe')`. That only works because BOTH
+unsubscribe sources now stamp who ended the slot: `set_subscriptions` (the
+customer's PUT) passes `Some(user_id)`, the staff `DELETE` route passes the
+staff id (`end_and_cancel_future(.., cancelled_by)`). A NEW cancel path must
+stamp `cancelled_by` too, or a customer action silently stops reaching the
+Desk block / staff push (or a staff action starts reaching it). Legacy
+unsubscribes with NULL `cancelled_by` are deliberately excluded. The Desk
+ack is `bookings.freed_seen_at/_by` (V33); the push is spawned by the route
+(`jobs::freed_seat_push::spawn_notify`), never awaited in the request.
 
 ## Recurring slots
 

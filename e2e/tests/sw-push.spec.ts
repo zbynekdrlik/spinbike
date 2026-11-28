@@ -17,12 +17,13 @@ const SW_PATH = path.join(__dirname, '..', '..', 'spinbike-ui', 'sw.js');
 
 interface ShowNotificationCall {
     title: string;
-    options: { body?: string; icon?: string; badge?: string };
+    options: { body?: string; icon?: string; badge?: string; data?: { url?: string } };
 }
 
 interface MockWindowClient {
     url: string;
     focus(): Promise<MockWindowClient>;
+    navigate?(url: string): Promise<MockWindowClient>;
 }
 
 function loadSW() {
@@ -83,7 +84,10 @@ function loadSW() {
             handlers.push?.(event);
             if (waited) await waited;
         },
-        async dispatchNotificationClick(notification: { close: () => void }): Promise<void> {
+        async dispatchNotificationClick(notification: {
+            close: () => void;
+            data?: { url?: string };
+        }): Promise<void> {
             let waited: Promise<unknown> | undefined;
             const event = {
                 notification,
@@ -158,5 +162,81 @@ test.describe('sw.js push notifications (#264)', () => {
         await sw.dispatchNotificationClick({ close: () => {} });
 
         expect(sw.getOpenedWindowUrl()).toBe('/my/balance');
+    });
+
+    // #391: a staff "seat freed" push carries the page the click opens.
+    test('push payload url is kept on the notification; a foreign url falls back', async () => {
+        const sw = loadSW();
+        await sw.dispatchPush({
+            json: () => ({ title: 'Uvolnilo sa miesto', body: 'x', url: '/staff/spinning?t=4&d=2026-12-02' }),
+        });
+        await sw.dispatchPush({ json: () => ({ title: 't', body: 'b', url: 'https://evil.example/x' }) });
+        await sw.dispatchPush({ json: () => ({ title: 't', body: 'b', url: '//evil.example/x' }) });
+        await sw.dispatchPush({ json: () => ({ title: 't', body: 'b', url: '/\\evil.example/x' }) });
+        await sw.dispatchPush({ json: () => ({ title: 't', body: 'b' }) });
+        expect(sw.showNotificationCalls.map((c) => c.options.data?.url)).toEqual([
+            '/staff/spinning?t=4&d=2026-12-02',
+            '/my/balance',
+            '/my/balance',
+            '/my/balance',
+            '/my/balance',
+        ]);
+    });
+
+    test('notificationclick opens the payload url when no tab shows it', async () => {
+        const sw = loadSW();
+        sw.setWindowClients([
+            { url: 'https://spinbike.sk/my/balance', focus() { return Promise.resolve(this); } },
+        ]);
+        await sw.dispatchNotificationClick({
+            close: () => {},
+            data: { url: '/staff/spinning?t=4&d=2026-12-02' },
+        });
+        expect(sw.getOpenedWindowUrl()).toBe('/staff/spinning?t=4&d=2026-12-02');
+    });
+
+    test('notificationclick focuses a tab already on the payload url', async () => {
+        const sw = loadSW();
+        let focused = false;
+        sw.setWindowClients([
+            {
+                url: 'https://spinbike.sk/staff/spinning?t=4&d=2026-12-02',
+                focus() {
+                    focused = true;
+                    return Promise.resolve(this);
+                },
+            },
+        ]);
+        await sw.dispatchNotificationClick({
+            close: () => {},
+            data: { url: '/staff/spinning?t=4&d=2026-12-02' },
+        });
+        expect(focused).toBe(true);
+        expect(sw.getOpenedWindowUrl()).toBeNull();
+    });
+
+    test('notificationclick reuses an open app window on another page by navigating it', async () => {
+        const sw = loadSW();
+        let navigatedTo: string | null = null;
+        let focused = false;
+        const client: MockWindowClient = {
+            url: 'https://spinbike.sk/staff',
+            focus() {
+                focused = true;
+                return Promise.resolve(this);
+            },
+            navigate(url: string) {
+                navigatedTo = url;
+                return Promise.resolve(this);
+            },
+        };
+        sw.setWindowClients([client]);
+        await sw.dispatchNotificationClick({
+            close: () => {},
+            data: { url: '/staff/spinning?t=4&d=2026-12-02' },
+        });
+        expect(navigatedTo).toBe('/staff/spinning?t=4&d=2026-12-02');
+        expect(focused).toBe(true);
+        expect(sw.getOpenedWindowUrl()).toBeNull();
     });
 });

@@ -235,6 +235,8 @@ pub fn error_code_key(code: spinbike_core::errors::ErrorCode) -> Option<&'static
         // WHY the delete was refused, not the raw English text.
         ErrorCode::InstructorInUse => Some("err_instructor_in_use"),
         ErrorCode::InstructorNotFound => Some("err_instructor_not_found"),
+        // #391: the Desk's "Odhlasili sa zo spinningu" block (staff).
+        ErrorCode::FreedSeatNotFound => Some("err_freed_seat_not_found"),
         // #382: both are customer-facing (the "Moje spinningy" card, the
         // schedule's book/cancel buttons, /my/bookings).
         ErrorCode::CancelDeadlinePassed => Some("err_cancel_deadline_passed"),
@@ -1205,6 +1207,44 @@ static TRANSLATIONS: LazyLock<TransMap> = LazyLock::new(|| {
         ),
     );
     m.insert("push_prompt_dismiss", ("Teraz nie", "Not now"));
+    // #391: staff push on /staff/spinning + the Desk's freed-seats block.
+    m.insert(
+        "push_staff_sublabel",
+        (
+            "Upozornime ta, ked sa zakaznik odhlasi zo spinningu.",
+            "We'll notify you when a customer cancels a spinning booking.",
+        ),
+    );
+    m.insert(
+        "push_staff_prompt_body",
+        (
+            "Chces dostavat upozornenia, ked sa niekto odhlasi zo spinningu?",
+            "Want to get notified when someone cancels a spinning booking?",
+        ),
+    );
+    m.insert(
+        "freed_heading",
+        ("Odhlasili sa zo spinningu", "Cancelled spinning bookings"),
+    );
+    m.insert("freed_seen", ("Videne", "Seen"));
+    m.insert("freed_cancelled_at", ("odhlasenie", "cancelled"));
+    m.insert("freed_free", ("volne", "free"));
+    m.insert("freed_guest_one", ("host", "guest"));
+    m.insert("freed_guest_many", ("hostia", "guests"));
+    m.insert(
+        "freed_seen_error",
+        (
+            "Nepodarilo sa oznacit ako videne. Skus to znova.",
+            "Couldn't mark it as seen. Try again.",
+        ),
+    );
+    m.insert(
+        "err_freed_seat_not_found",
+        (
+            "Toto odhlasenie uz nie je aktualne",
+            "This cancellation is no longer current",
+        ),
+    );
     m.insert(
         "admin_allow_self_entry",
         ("Povolit samoobsluzny vstup", "Allow self-entry"),

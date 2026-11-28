@@ -9,6 +9,7 @@ pub mod block_button;
 pub mod card_panel;
 pub mod deleted_email_conflict;
 pub mod edit_info_form;
+pub mod freed_seats_list;
 pub mod helpers;
 pub mod negative_balance_list;
 pub mod overview_tab;
@@ -581,6 +582,11 @@ pub fn DashboardPage() -> impl IntoView {
         {move || {
             if selected.get().is_none() && query.get().is_empty() {
                 view! {
+                    // #391: seats customers freed — ABOVE the negative-balance list.
+                    <freed_seats_list::FreedSeatsList
+                        txn_refresh=txn_refresh.read_only()
+                        lang=lang
+                    />
                     <negative_balance_list::NegativeBalanceList
                         txn_refresh=txn_refresh.read_only()
                         lang=lang

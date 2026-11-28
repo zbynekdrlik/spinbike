@@ -63,6 +63,10 @@ pub enum ErrorCode {
     BookingNotFound,
     /// `DELETE /api/admin/instructors/{id}` for an id that does not exist (#381).
     InstructorNotFound,
+    /// `POST /api/staff/freed-seats/{booking_id}/seen` for a booking that is
+    /// not a seat the customer freed (#391) — missing, active, or cancelled
+    /// by staff.
+    FreedSeatNotFound,
     // --- 409 Conflict ---
     EmailConflict,
     CardCodeConflict,
@@ -165,6 +169,7 @@ impl ErrorCode {
             ErrorCode::ServiceNotFound => "Service not found",
             ErrorCode::BookingNotFound => "Booking not found",
             ErrorCode::InstructorNotFound => "Instructor not found",
+            ErrorCode::FreedSeatNotFound => "Freed seat not found",
             ErrorCode::EmailConflict => "A user with this email already exists",
             ErrorCode::CardCodeConflict => "A user with this card code already exists",
             ErrorCode::EmailOrCardConflict => "A user with this email or card code already exists",
@@ -298,6 +303,11 @@ mod tests {
             ErrorCode::InstructorNotFound,
             "instructor_not_found",
             "Instructor not found",
+        ),
+        (
+            ErrorCode::FreedSeatNotFound,
+            "freed_seat_not_found",
+            "Freed seat not found",
         ),
         (
             ErrorCode::EmailConflict,

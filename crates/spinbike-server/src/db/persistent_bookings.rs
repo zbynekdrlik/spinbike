@@ -56,26 +56,36 @@ pub async fn end(pool: &SqlitePool, user_id: i64, template_id: i64) -> Result<u6
 /// `cancel_kind = 'unsubscribe'`, so a later re-subscribe may re-create those
 /// dates (unlike a customer/staff cancel). Returns `(subscriptions ended,
 /// bookings cancelled)`. One transaction.
+///
+/// `cancelled_by` is who ended the slot (#391): the STAFF member's id for the
+/// staff `DELETE`, the customer's own id for their `PUT` (via
+/// [`set_subscriptions`]) — it is what tells a customer-freed seat
+/// (`db::freed_seats`) from a staff-ended one.
 pub async fn end_and_cancel_future(
     pool: &SqlitePool,
     user_id: i64,
     template_id: i64,
     now: chrono::NaiveDateTime,
+    cancelled_by: Option<i64>,
 ) -> Result<(u64, u64)> {
     let mut tx = pool.begin().await?;
-    let counts = end_and_cancel_in(&mut tx, user_id, template_id, now).await?;
+    let (ended, cancelled) =
+        end_and_cancel_in(&mut tx, user_id, template_id, now, cancelled_by).await?;
     tx.commit().await?;
-    Ok(counts)
+    Ok((ended, cancelled.len() as u64))
 }
 
 /// [`end_and_cancel_future`] on an open connection/transaction, so
 /// [`set_subscriptions`] can apply a whole slot set atomically.
+///
+/// Returns `(subscriptions ended, ids of the bookings cancelled)`.
 async fn end_and_cancel_in(
     conn: &mut sqlx::SqliteConnection,
     user_id: i64,
     template_id: i64,
     now: chrono::NaiveDateTime,
-) -> Result<(u64, u64)> {
+    cancelled_by: Option<i64>,
+) -> Result<(u64, Vec<i64>)> {
     let ended = sqlx::query(
         "UPDATE persistent_bookings SET ended_at = datetime('now')
          WHERE user_id = ? AND template_id = ? AND ended_at IS NULL",
@@ -87,25 +97,27 @@ async fn end_and_cancel_in(
     .rows_affected();
     // `date || ' ' || '09:00:00'` vs the bound `YYYY-MM-DD HH:MM:SS` gym-local
     // now: both 19-char space-ISO strings, so byte order == chronological.
-    let cancelled = sqlx::query(
+    let cancelled: Vec<i64> = sqlx::query_scalar(
         "UPDATE bookings
-            SET cancelled_at = datetime('now'), cancel_kind = 'unsubscribe'
+            SET cancelled_at = datetime('now'), cancel_kind = 'unsubscribe', cancelled_by = ?
           WHERE user_id = ? AND template_id = ? AND source = 'persistent'
             AND charged_at IS NULL AND cancelled_at IS NULL
-            AND (date || ' ' || ?) > ?",
+            AND (date || ' ' || ?) > ?
+          RETURNING id",
     )
+    .bind(cancelled_by)
     .bind(user_id)
     .bind(template_id)
     .bind(crate::booking_rules::CHARGE_CUTOFF_TIME)
     .bind(now.format("%Y-%m-%d %H:%M:%S").to_string())
-    .execute(&mut *conn)
-    .await?
-    .rows_affected();
+    .fetch_all(&mut *conn)
+    .await?;
     tracing::info!(
         user_id,
         template_id,
         ended,
-        cancelled,
+        cancelled = cancelled.len(),
+        cancelled_by = ?cancelled_by,
         "persistent booking ended; future uncharged bookings cancelled"
     );
     Ok((ended, cancelled))
@@ -144,15 +156,15 @@ pub async fn list_slots_for_user(pool: &SqlitePool, user_id: i64) -> Result<Vec<
 /// Make the user's set of active subscriptions EXACTLY `template_ids`
 /// (#382 R5, `PUT /api/my/persistent-bookings`): subscribe the new ones,
 /// end (and cancel the future uncharged bookings of) the dropped ones. The
-/// caller validates that every id is an active template. Returns
-/// `(added, removed)` template ids. Idempotent — re-sending the same set
-/// changes nothing.
+/// caller validates that every id is an active template. Idempotent —
+/// re-sending the same set changes nothing. The cancellations are stamped
+/// `cancelled_by = user_id`: the CUSTOMER freed those seats (#391).
 pub async fn set_subscriptions(
     pool: &SqlitePool,
     user_id: i64,
     template_ids: &[i64],
     now: chrono::NaiveDateTime,
-) -> Result<(Vec<i64>, Vec<i64>)> {
+) -> Result<SlotChange> {
     // One transaction: a failure part-way never leaves a half-applied set.
     let mut tx = pool.begin().await?;
     let current: Vec<i64> = sqlx::query_scalar(
@@ -174,9 +186,11 @@ pub async fn set_subscriptions(
         }
     }
     let mut removed = Vec::new();
+    let mut cancelled_booking_ids = Vec::new();
     for tid in current {
         if !template_ids.contains(&tid) {
-            end_and_cancel_in(&mut tx, user_id, tid, now).await?;
+            let (_, ids) = end_and_cancel_in(&mut tx, user_id, tid, now, Some(user_id)).await?;
+            cancelled_booking_ids.extend(ids);
             removed.push(tid);
         }
     }
@@ -185,9 +199,25 @@ pub async fn set_subscriptions(
         user_id,
         ?added,
         ?removed,
+        ?cancelled_booking_ids,
         "recurring spinning slots updated"
     );
-    Ok((added, removed))
+    Ok(SlotChange {
+        added,
+        removed,
+        cancelled_booking_ids,
+    })
+}
+
+/// What [`set_subscriptions`] changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotChange {
+    /// Template ids newly subscribed.
+    pub added: Vec<i64>,
+    /// Template ids whose subscription ended.
+    pub removed: Vec<i64>,
+    /// Future bookings the ended slots cancelled — seats the customer freed.
+    pub cancelled_booking_ids: Vec<i64>,
 }
 
 pub async fn list_for_user(pool: &SqlitePool, user_id: i64) -> Result<Vec<PersistentBookingRow>> {
@@ -310,7 +340,9 @@ mod tests {
         // 08:30 on 2026-10-12: that day's cutoff has not passed yet.
         let now = chrono::NaiveDateTime::parse_from_str("2026-10-12 08:30:00", "%Y-%m-%d %H:%M:%S")
             .unwrap();
-        let (ended, cancelled) = end_and_cancel_future(&pool, uid, tid, now).await.unwrap();
+        let (ended, cancelled) = end_and_cancel_future(&pool, uid, tid, now, None)
+            .await
+            .unwrap();
         assert_eq!((ended, cancelled), (1, 2));
 
         let kind = |id: i64| {
@@ -339,7 +371,7 @@ mod tests {
         let at_nine =
             chrono::NaiveDateTime::parse_from_str("2026-10-19 09:00:00", "%Y-%m-%d %H:%M:%S")
                 .unwrap();
-        let (_, cancelled2) = end_and_cancel_future(&pool, uid, tid, at_nine)
+        let (_, cancelled2) = end_and_cancel_future(&pool, uid, tid, at_nine, None)
             .await
             .unwrap();
         assert_eq!(cancelled2, 0);
@@ -360,17 +392,20 @@ mod tests {
         let now = chrono::NaiveDateTime::parse_from_str("2026-10-12 08:00:00", "%Y-%m-%d %H:%M:%S")
             .unwrap();
 
-        let (added, removed) = set_subscriptions(&pool, uid, &[ids[0], ids[1]], now)
-            .await
-            .unwrap();
+        let SlotChange { added, removed, .. } =
+            set_subscriptions(&pool, uid, &[ids[0], ids[1]], now)
+                .await
+                .unwrap();
         assert_eq!((added, removed), (vec![ids[0], ids[1]], vec![]));
-        let (added, removed) = set_subscriptions(&pool, uid, &[ids[0], ids[1]], now)
-            .await
-            .unwrap();
+        let SlotChange { added, removed, .. } =
+            set_subscriptions(&pool, uid, &[ids[0], ids[1]], now)
+                .await
+                .unwrap();
         assert!(added.is_empty() && removed.is_empty(), "idempotent");
-        let (added, removed) = set_subscriptions(&pool, uid, &[ids[1], ids[2]], now)
-            .await
-            .unwrap();
+        let SlotChange { added, removed, .. } =
+            set_subscriptions(&pool, uid, &[ids[1], ids[2]], now)
+                .await
+                .unwrap();
         assert_eq!((added, removed), (vec![ids[2]], vec![ids[0]]));
 
         let slots = list_slots_for_user(&pool, uid).await.unwrap();
@@ -382,5 +417,56 @@ mod tests {
             .collect();
         assert_eq!(subscribed, vec![ids[1], ids[2]]);
         assert!(slots.iter().all(|s| s.instructor_name.is_some()));
+    }
+
+    /// #391: the customer's own slot change stamps `cancelled_by` = the
+    /// customer and reports the freed booking ids; a staff-ended slot
+    /// stamps the staff id instead — the only thing that tells the two
+    /// `unsubscribe` sources apart.
+    #[tokio::test]
+    async fn slot_end_stamps_who_ended_it_and_reports_freed_ids() {
+        let pool = create_memory_pool().await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let (uid, tid) = seed(&pool).await;
+        let staff: i64 = sqlx::query_scalar(
+            "INSERT INTO users (email, name, role) VALUES ('s@x','s','staff') RETURNING id",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let now = chrono::NaiveDateTime::parse_from_str("2026-10-12 08:00:00", "%Y-%m-%d %H:%M:%S")
+            .unwrap();
+        let by = |id: i64| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query_scalar::<_, Option<i64>>(
+                    "SELECT cancelled_by FROM bookings WHERE id = ?",
+                )
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+            }
+        };
+
+        set_subscriptions(&pool, uid, &[tid], now).await.unwrap();
+        let b1 =
+            crate::db::classes::create_booking(&pool, tid, "2026-10-19", uid, None, "persistent")
+                .await
+                .unwrap();
+        let change = set_subscriptions(&pool, uid, &[], now).await.unwrap();
+        assert_eq!(change.cancelled_booking_ids, vec![b1]);
+        assert_eq!(by(b1).await, Some(uid), "the customer freed it");
+
+        create(&pool, uid, tid).await.unwrap();
+        let b2 =
+            crate::db::classes::create_booking(&pool, tid, "2026-10-26", uid, None, "persistent")
+                .await
+                .unwrap();
+        let (_, n) = end_and_cancel_future(&pool, uid, tid, now, Some(staff))
+            .await
+            .unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(by(b2).await, Some(staff), "staff ended it");
     }
 }

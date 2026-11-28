@@ -117,6 +117,30 @@ pub enum PushToggleSurface {
     /// original (pre-#316) `/my/balance` behavior. This is where the
     /// On -> Off switch click actually lives now.
     Settings,
+    /// `/staff/spinning` (#391) — the staff "seat freed" alerts. Same
+    /// visibility as [`Self::Settings`] (staff must see that it is On), with
+    /// staff texts instead of the customer credit/pass wording.
+    StaffSpinning,
+}
+
+impl PushToggleSurface {
+    /// i18n key of the row's sublabel (what the notifications are about).
+    fn sublabel_key(self) -> &'static str {
+        match self {
+            PushToggleSurface::StaffSpinning => "push_staff_sublabel",
+            PushToggleSurface::MainBalance | PushToggleSurface::Settings => {
+                "push_settings_sublabel"
+            }
+        }
+    }
+
+    /// i18n key of the one-time prompt banner's question.
+    fn prompt_body_key(self) -> &'static str {
+        match self {
+            PushToggleSurface::StaffSpinning => "push_staff_prompt_body",
+            PushToggleSurface::MainBalance | PushToggleSurface::Settings => "push_prompt_body",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -484,7 +508,7 @@ async fn unsubscribe_flow() -> Result<Option<String>, ()> {
 /// left to do here.
 fn push_toggle_visible(surface: PushToggleSurface, state: PushState) -> bool {
     match surface {
-        PushToggleSurface::Settings => !matches!(
+        PushToggleSurface::Settings | PushToggleSurface::StaffSpinning => !matches!(
             state,
             PushState::Loading | PushState::Unsupported | PushState::Disabled
         ),
@@ -745,7 +769,7 @@ pub fn PushToggle(surface: PushToggleSurface) -> impl IntoView {
                 <>
                     {move || show_prompt.get().then(|| view! {
                         <div class="push-prompt" data-testid="push-prompt">
-                            <div class="push-prompt__text">{move || i18n::t(lang.get(), "push_prompt_body")}</div>
+                            <div class="push-prompt__text">{move || i18n::t(lang.get(), surface.prompt_body_key())}</div>
                             <div class="push-prompt__actions">
                                 <button
                                     class="btn btn--primary btn--compact"
@@ -772,7 +796,7 @@ pub fn PushToggle(surface: PushToggleSurface) -> impl IntoView {
                                     {move || if state == PushState::Blocked {
                                         i18n::t(lang.get(), "push_blocked")
                                     } else {
-                                        i18n::t(lang.get(), "push_settings_sublabel")
+                                        i18n::t(lang.get(), surface.sublabel_key())
                                     }}
                                 </div>
                                 {(state == PushState::Blocked).then(|| view! {
@@ -878,5 +902,50 @@ mod visibility_tests {
                 "{state:?} must render nothing on either surface"
             );
         }
+    }
+
+    // #391: the staff surface shows every state Settings shows (incl. On),
+    // with staff texts.
+    #[wasm_bindgen_test]
+    fn staff_spinning_shows_like_settings_with_staff_texts() {
+        for state in [
+            PushState::Loading,
+            PushState::Unsupported,
+            PushState::Disabled,
+            PushState::Blocked,
+            PushState::Off,
+            PushState::Busy,
+            PushState::On,
+        ] {
+            assert_eq!(
+                push_toggle_visible(PushToggleSurface::StaffSpinning, state),
+                push_toggle_visible(PushToggleSurface::Settings, state),
+                "{state:?}"
+            );
+        }
+        assert_eq!(
+            PushToggleSurface::StaffSpinning.sublabel_key(),
+            "push_staff_sublabel"
+        );
+        assert_eq!(
+            PushToggleSurface::Settings.sublabel_key(),
+            "push_settings_sublabel"
+        );
+        assert_eq!(
+            PushToggleSurface::MainBalance.sublabel_key(),
+            "push_settings_sublabel"
+        );
+        assert_eq!(
+            PushToggleSurface::StaffSpinning.prompt_body_key(),
+            "push_staff_prompt_body"
+        );
+        assert_eq!(
+            PushToggleSurface::MainBalance.prompt_body_key(),
+            "push_prompt_body"
+        );
+        assert_eq!(
+            PushToggleSurface::Settings.prompt_body_key(),
+            "push_prompt_body"
+        );
     }
 }

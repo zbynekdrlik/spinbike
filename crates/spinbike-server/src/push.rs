@@ -50,6 +50,16 @@ pub(crate) const TEST_P256DH_B64: &str =
 #[cfg(test)]
 pub(crate) const TEST_AUTH_B64: &str = "sBXU5_tIYz-5w7G2B25BEw";
 
+/// The JSON payload `sw.js`'s `push` handler reads: `{title, body}` plus
+/// `url` only when the click must open a specific page (#391).
+fn payload_json(title: &str, body: &str, url: Option<&str>) -> String {
+    match url {
+        Some(url) => serde_json::json!({ "title": title, "body": body, "url": url }),
+        None => serde_json::json!({ "title": title, "body": body }),
+    }
+    .to_string()
+}
+
 /// Cloneable handle. `send()` is `&self` so multiple call sites (the daily
 /// job, in this case) share one handle through `AppState`.
 #[derive(Clone)]
@@ -184,6 +194,23 @@ impl PushHandle {
         title: &str,
         body: &str,
     ) -> SendOutcome {
+        self.send_with_url(endpoint, p256dh, auth, title, body, None)
+            .await
+    }
+
+    /// [`Self::send`] plus an optional in-app `url` the notification click
+    /// opens (`sw.js` `notificationclick`; #391 — a staff "seat freed" push
+    /// opens `/staff/spinning?t=&d=`). `None` keeps the customer default
+    /// (`/my/balance`).
+    pub async fn send_with_url(
+        &self,
+        endpoint: &str,
+        p256dh: &str,
+        auth: &str,
+        title: &str,
+        body: &str,
+        url: Option<&str>,
+    ) -> SendOutcome {
         let Some(inner) = &self.inner else {
             return SendOutcome::Failed;
         };
@@ -199,7 +226,7 @@ impl PushHandle {
             }
         };
 
-        let payload = serde_json::json!({ "title": title, "body": body }).to_string();
+        let payload = payload_json(title, body, url);
 
         let mut builder = WebPushMessageBuilder::new(&info);
         builder.set_payload(ContentEncoding::Aes128Gcm, payload.as_bytes());
@@ -444,5 +471,21 @@ mod tests {
             .await;
         assert_eq!(outcome, SendOutcome::Sent);
         assert_eq!(mock.calls_async().await, 1);
+    }
+
+    #[test]
+    fn payload_carries_url_only_when_given() {
+        let v: serde_json::Value = serde_json::from_str(&payload_json("T", "B", None)).unwrap();
+        assert_eq!(v, serde_json::json!({"title": "T", "body": "B"}));
+        let v: serde_json::Value = serde_json::from_str(&payload_json(
+            "T",
+            "B",
+            Some("/staff/spinning?t=1&d=2026-12-02"),
+        ))
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"title": "T", "body": "B", "url": "/staff/spinning?t=1&d=2026-12-02"})
+        );
     }
 }

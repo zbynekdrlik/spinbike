@@ -2,6 +2,7 @@ pub mod admin;
 pub mod auth;
 pub mod classes;
 pub mod door;
+pub mod freed_seats;
 pub mod manifest;
 pub mod metrics;
 pub mod my_balance;
@@ -45,6 +46,7 @@ pub fn api_routes() -> Router<AppState> {
         .merge(auth::routes())
         .merge(classes::routes())
         .merge(door::routes())
+        .merge(freed_seats::routes())
         .merge(users::routes())
         .merge(my_balance::routes())
         .merge(metrics::routes())
