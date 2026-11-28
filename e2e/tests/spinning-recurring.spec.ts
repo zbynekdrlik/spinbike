@@ -14,6 +14,8 @@ import {
     chargeBooking,
     staffCancel,
     openStaffSpinningCell,
+    cancellableSlotWithinTwoWeeks,
+    apiLogin,
 } from './spinning-fixtures';
 
 /**
@@ -91,6 +93,42 @@ test.describe('Spinning on the customer home + menu (#382)', () => {
         await page.waitForURL('**/schedule');
         await expect(page.locator('[data-testid="my-slots"]')).toBeVisible({ timeout: 10000 });
 
+        assertCleanConsole(messages);
+    });
+
+    // #392 (owner, reverses R7's history rule): only spinning IN THE APP —
+    // an upcoming booking or an active weekly slot — shows the card. A
+    // customer whose only spinning is in the past (a charged past booking =
+    // a past booking AND a Spinning transaction) sees no card at all.
+    test('past spinning alone shows no card; an upcoming booking does (#392)', async ({ page }) => {
+        const messages = setupConsoleCheck(page);
+        const customer = await seedCustomerAccount(BASE_URL, 'pastspin');
+        const staffToken = await apiLogin('admin@test.com', 'admin123');
+        const past = (await listClasses(weekRange(-1).from, weekRange(-1).to)).find((c) => !c.cancelled);
+        expect(past, 'a class last week').toBeDefined();
+        const pastBooking = await seedBooking(staffToken, past!.template_id, past!.date, customer.user_id);
+        await chargeBooking(staffToken, pastBooking);
+
+        const token = await loginViaAPI(page, BASE_URL, customer.email, customer.password);
+        await openHome(page);
+        await expect(page.locator('[data-testid="my-spinning-card"]')).toHaveCount(0);
+
+        const { slot } = await cancellableSlotWithinTwoWeeks();
+        const booked = await fetch(`${BASE_URL}/api/bookings`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ template_id: slot.template_id, date: slot.date }),
+        });
+        expect(booked.status, await booked.clone().text()).toBe(201);
+        const bookingId = (await booked.json()).id as number;
+        try {
+            await openHome(page);
+            const card = page.locator('[data-testid="my-spinning-card"]');
+            await expect(card).toBeVisible({ timeout: 10000 });
+            await expect(card.locator(`[data-testid="my-spinning-row-${bookingId}"]`)).toBeVisible();
+        } finally {
+            await staffCancel(staffToken, bookingId);
+        }
         assertCleanConsole(messages);
     });
 

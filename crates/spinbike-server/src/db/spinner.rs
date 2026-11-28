@@ -82,22 +82,42 @@ mod tests {
         chrono::NaiveDate::from_ymd_opt(2026, 10, 12).unwrap()
     }
 
-    /// The exact 365-day boundary. Window start = 2025-10-12 00:00
-    /// Europe/Bratislava (CEST) = 2025-10-11 22:00:00 UTC.
+    /// #392 (owner, reverses #382 R7): spinning HISTORY never makes a
+    /// spinner — a past Spinning transaction, even yesterday, shows no card.
     #[tokio::test]
-    async fn spinning_visit_counts_from_exactly_365_days_back() {
+    async fn past_spinning_transactions_do_not_make_a_spinner() {
         let pool = setup().await;
-        let outside = make_user(&pool, "out@test.com").await;
-        visit(&pool, outside, "group_class", "2025-10-11 21:59:59", false).await;
+        let uid = make_user(&pool, "hist@test.com").await;
+        visit(&pool, uid, "group_class", "2026-10-11 10:00:00", false).await;
+        visit(&pool, uid, "group_class", "2026-02-12 10:00:00", false).await;
         assert!(
-            !is_spinner(&pool, outside, today()).await.unwrap(),
-            "one second before the 365-day window"
+            !is_spinner(&pool, uid, today()).await.unwrap(),
+            "past Spinning transactions alone are not spinning in the app"
         );
-        let inside = make_user(&pool, "in@test.com").await;
-        visit(&pool, inside, "group_class", "2025-10-11 22:00:00", false).await;
+    }
+
+    /// #392: a past booking does not count; one from today on does.
+    #[tokio::test]
+    async fn only_bookings_from_today_on_count() {
+        let pool = setup().await;
+        let tid = create_template(&pool, 4, "18:00", 60, None, 10)
+            .await
+            .unwrap();
+        let past = make_user(&pool, "past@test.com").await;
+        create_booking(&pool, tid, "2026-10-11", past, None, "manual")
+            .await
+            .unwrap();
         assert!(
-            is_spinner(&pool, inside, today()).await.unwrap(),
-            "the first instant of the 365-day window"
+            !is_spinner(&pool, past, today()).await.unwrap(),
+            "yesterday's booking"
+        );
+        let now = make_user(&pool, "now@test.com").await;
+        create_booking(&pool, tid, "2026-10-12", now, None, "manual")
+            .await
+            .unwrap();
+        assert!(
+            is_spinner(&pool, now, today()).await.unwrap(),
+            "a booking today"
         );
     }
 
@@ -141,6 +161,15 @@ mod tests {
         assert!(
             is_spinner(&pool, recurring, today()).await.unwrap(),
             "recurring"
+        );
+        sqlx::query("UPDATE persistent_bookings SET ended_at = datetime('now') WHERE user_id = ?")
+            .bind(recurring)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            !is_spinner(&pool, recurring, today()).await.unwrap(),
+            "an ended slot does not count"
         );
     }
 }
