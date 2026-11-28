@@ -85,6 +85,19 @@ A new cancel site must go through this function with the right kind — a raw
 materialiser treats as a permanent opt-out (safe, but wrong for a system
 cancel).
 
+## Customer-freed seats (#391) — `cancelled_by` tells customer from staff
+
+`db::freed_seats::CUSTOMER_FREED_SQL` = `cancelled_by = bookings.user_id AND
+cancel_kind IN ('customer','unsubscribe')`. That only works because BOTH
+unsubscribe sources now stamp who ended the slot: `set_subscriptions` (the
+customer's PUT) passes `Some(user_id)`, the staff `DELETE` route passes the
+staff id (`end_and_cancel_future(.., cancelled_by)`). A NEW cancel path must
+stamp `cancelled_by` too, or a customer action silently stops reaching the
+Desk block / staff push (or a staff action starts reaching it). Legacy
+unsubscribes with NULL `cancelled_by` are deliberately excluded. The Desk
+ack is `bookings.freed_seen_at/_by` (V33); the push is spawned by the route
+(`jobs::freed_seat_push::spawn_notify`), never awaited in the request.
+
 ## Recurring slots
 
 `db::persistent_bookings::set_subscriptions` (customer `PUT

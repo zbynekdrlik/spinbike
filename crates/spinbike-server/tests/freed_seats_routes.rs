@@ -98,7 +98,7 @@ async fn staff_cancel_never_shows_and_cannot_be_acked() {
         .request(post_json(&seen_uri(bid), &app.staff_token, &json!({})))
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(body["code"], "freed_seat_not_found", "got {body}");
+    assert_eq!(body["error_code"], "freed_seat_not_found", "got {body}");
 }
 
 #[tokio::test]
@@ -172,10 +172,11 @@ async fn push_attempts(app: &TestApp, endpoint: &str) -> i64 {
         .unwrap()
 }
 
-/// The push is spawned off the request path. The test app's push handle is
-/// disabled (no VAPID key), so every send fails and bumps the staff
-/// subscription's `failure_count` — that counter is the observable "a push
-/// was attempted". A staff cancel first, then a customer cancel: exactly
+/// The push is spawned off the request path. The test app's push handle
+/// holds the public test VAPID key, but the seeded subscription's placeholder
+/// `p256dh` cannot be encrypted to, so every send fails locally (no network)
+/// and bumps the staff subscription's `failure_count` — that counter is the
+/// observable "a push was attempted". A staff cancel first, then a customer cancel: exactly
 /// one attempt.
 #[tokio::test]
 async fn only_the_customer_cancel_pushes_staff() {

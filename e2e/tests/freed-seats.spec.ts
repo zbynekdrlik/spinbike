@@ -5,6 +5,7 @@ import {
     loginViaAPI,
     seedCustomerAccount,
     contrastOf,
+    boundaryContrastOf,
     pushFakeEndpoint,
     stubPushGrantedAndSubscribable,
     uniqueLetterSuffix,
@@ -75,6 +76,12 @@ test.describe('Desk: seats customers freed (#391)', () => {
         expect(ids).toContain(mine);
         expect(ids).not.toContain(staffs);
 
+        // A negative-balance customer, so the "above the negative list" check
+        // always has both blocks to compare.
+        const negativeBarcode = `FreedNeg${uniqueLetterSuffix()}`;
+        const neg = await api('POST', '/api/test/seed-credit', adminToken, { barcode: negativeBarcode, credit: -2.5 });
+        expect(neg.ok, `seed-credit: ${neg.status}`).toBe(true);
+
         const now = (await listClasses(slot.date, slot.date)).find((c) => c.template_id === slot.template_id)!;
         await loginViaAPI(page, BASE_URL, 'admin@test.com', 'admin123');
         await page.goto('/staff');
@@ -84,13 +91,12 @@ test.describe('Desk: seats customers freed (#391)', () => {
         await expect(list.locator('.freed-seats-list__heading')).toHaveText(
             /^Cancelled spinning bookings\s+·\s+\d+$/,
         );
-        // ABOVE the negative-balance list when both render.
+        // ABOVE the negative-balance list.
         const negative = page.locator('[data-testid="negative-balance-list"]');
-        if (await negative.count()) {
-            const a = await list.boundingBox();
-            const b = await negative.boundingBox();
-            expect(a!.y).toBeLessThan(b!.y);
-        }
+        await expect(negative).toBeVisible();
+        const a = await list.boundingBox();
+        const b = await negative.boundingBox();
+        expect(a!.y, 'freed seats block sits above the negative-balance list').toBeLessThan(b!.y);
 
         const r = row(page, mine);
         await expect(r).toBeVisible();
@@ -154,6 +160,11 @@ test.describe('Desk: seats customers freed (#391)', () => {
                 ]) {
                     expect(await contrastOf(r.locator(sel)), `${scheme}: ${sel}`).toBeGreaterThanOrEqual(4.5);
                 }
+                // #389: a button must read as a button — visible boundary.
+                expect(
+                    await boundaryContrastOf(r.locator('[data-testid="freed-seat-seen"]')),
+                    `${scheme}: Videne boundary`,
+                ).toBeGreaterThanOrEqual(3);
                 expect(
                     await contrastOf(page.locator('.freed-seats-list__heading')),
                     `${scheme}: heading`,

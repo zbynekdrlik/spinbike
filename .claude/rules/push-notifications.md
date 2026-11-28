@@ -1,6 +1,7 @@
 ---
 paths:
   - "crates/spinbike-server/src/jobs/notifications.rs"
+  - "crates/spinbike-server/src/jobs/freed_seat_push.rs"
   - "crates/spinbike-server/src/push.rs"
   - "crates/spinbike-server/src/db/push.rs"
   - "crates/spinbike-server/src/routes/push.rs"
@@ -121,3 +122,21 @@ fallback send failed, ledger not stamped (retried next tick)` with the
 underlying `MailError`. Delete every synthetic row afterwards (`users`,
 `transactions`, `push_subscriptions`, `push_notify_log`) — prod holds real
 customer data.
+
+## Staff alerts + the click URL (#391)
+
+`jobs::freed_seat_push` is the first STAFF-facing push: audience =
+`db::push::list_staff_subscriptions` (live staff/admin accounts only), one
+push per customer-freed seat for classes within `PUSH_HORIZON_DAYS = 8`, no
+ledger (the cancel event is the throttle). The payload may carry `url`
+(`PushHandle::send_with_url`, `send_to_subscriptions(.., url)`); `sw.js`
+opens it on click via `safeAppPath` — only a same-origin `/path`, anything
+else falls back to `/my/balance`. Staff turn it on with
+`PushToggle surface=StaffSpinning` on `/staff/spinning`.
+
+**Testing a push attempt without a push service:** the integration
+`TestApp`'s handle (or `PushHandle::from_base64_private_key("")`) fails every
+send with a placeholder `p256dh`, which bumps the subscription's
+`failure_count` — so `failure_count` is a reliable "a push was attempted to
+this device" probe (`tests/freed_seats_routes.rs`).
+

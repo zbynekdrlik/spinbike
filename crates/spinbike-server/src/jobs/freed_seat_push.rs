@@ -135,11 +135,7 @@ pub fn render_body(seat: &FreedSeat) -> String {
         ),
         Err(_) => format!("{} {}", seat.date, seat.start_time),
     };
-    let name: &str = if seat.name.is_empty() {
-        "Zakaznik"
-    } else {
-        &seat.name
-    };
+    let name = display_name(seat);
     let guests = match seat.guests {
         0 => String::new(),
         1 => " (+1 host)".to_string(),
@@ -150,6 +146,22 @@ pub fn render_body(seat: &FreedSeat) -> String {
         "{when} \u{2014} {name}{guests} sa odhlasil(a), volne {free}/{}",
         seat.capacity
     )
+}
+
+/// The customer's name as the Desk shows it (`dashboard/helpers.rs`
+/// `user_display_name`): the trimmed name unless empty or the legacy
+/// "(no name)", then the company, then the card code, then "Zakaznik".
+fn display_name(seat: &FreedSeat) -> &str {
+    let name = seat.name.trim();
+    if !name.is_empty() && name != "(no name)" {
+        return name;
+    }
+    [seat.company.as_deref(), seat.card_code.as_deref()]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|s| !s.is_empty())
+        .unwrap_or("Zakaznik")
 }
 
 #[cfg(test)]
@@ -193,6 +205,29 @@ mod tests {
         assert_eq!(
             render_body(&seat("2026-12-07", "07:00", 3, 19, 19)),
             "Po 7.12. 07:00 \u{2014} Jana Novakova (+3 hostia) sa odhlasil(a), volne 0/19"
+        );
+    }
+
+    #[test]
+    fn body_falls_back_like_the_desk_when_there_is_no_name() {
+        let mut s = seat("2026-12-02", "18:00", 0, 18, 19);
+        s.name = "(no name)".into();
+        s.company = Some("Firma s.r.o.".into());
+        s.card_code = Some("1234567".into());
+        assert_eq!(
+            render_body(&s),
+            "St 2.12. 18:00 \u{2014} Firma s.r.o. sa odhlasil(a), volne 1/19"
+        );
+        s.company = None;
+        assert_eq!(
+            render_body(&s),
+            "St 2.12. 18:00 \u{2014} 1234567 sa odhlasil(a), volne 1/19"
+        );
+        s.name = "  ".into();
+        s.card_code = Some(" ".into());
+        assert_eq!(
+            render_body(&s),
+            "St 2.12. 18:00 \u{2014} Zakaznik sa odhlasil(a), volne 1/19"
         );
     }
 
@@ -309,7 +344,7 @@ mod tests {
 
     #[tokio::test]
     async fn blocked_or_deleted_staff_get_no_push() {
-        let (pool, tid, c, staff) = setup().await;
+        let (pool, _, _, staff) = setup().await;
         db::push::upsert_subscription(&pool, staff, "https://push.example/staff", "p", "a")
             .await
             .unwrap();
@@ -335,6 +370,5 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let _ = (tid, c);
     }
 }

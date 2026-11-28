@@ -23,6 +23,7 @@ interface ShowNotificationCall {
 interface MockWindowClient {
     url: string;
     focus(): Promise<MockWindowClient>;
+    navigate?(url: string): Promise<MockWindowClient>;
 }
 
 function loadSW() {
@@ -171,9 +172,11 @@ test.describe('sw.js push notifications (#264)', () => {
         });
         await sw.dispatchPush({ json: () => ({ title: 't', body: 'b', url: 'https://evil.example/x' }) });
         await sw.dispatchPush({ json: () => ({ title: 't', body: 'b', url: '//evil.example/x' }) });
+        await sw.dispatchPush({ json: () => ({ title: 't', body: 'b', url: '/\\evil.example/x' }) });
         await sw.dispatchPush({ json: () => ({ title: 't', body: 'b' }) });
         expect(sw.showNotificationCalls.map((c) => c.options.data?.url)).toEqual([
             '/staff/spinning?t=4&d=2026-12-02',
+            '/my/balance',
             '/my/balance',
             '/my/balance',
             '/my/balance',
@@ -208,6 +211,31 @@ test.describe('sw.js push notifications (#264)', () => {
             close: () => {},
             data: { url: '/staff/spinning?t=4&d=2026-12-02' },
         });
+        expect(focused).toBe(true);
+        expect(sw.getOpenedWindowUrl()).toBeNull();
+    });
+
+    test('notificationclick reuses an open app window on another page by navigating it', async () => {
+        const sw = loadSW();
+        let navigatedTo: string | null = null;
+        let focused = false;
+        const client: MockWindowClient = {
+            url: 'https://spinbike.sk/staff',
+            focus() {
+                focused = true;
+                return Promise.resolve(this);
+            },
+            navigate(url: string) {
+                navigatedTo = url;
+                return Promise.resolve(this);
+            },
+        };
+        sw.setWindowClients([client]);
+        await sw.dispatchNotificationClick({
+            close: () => {},
+            data: { url: '/staff/spinning?t=4&d=2026-12-02' },
+        });
+        expect(navigatedTo).toBe('/staff/spinning?t=4&d=2026-12-02');
         expect(focused).toBe(true);
         expect(sw.getOpenedWindowUrl()).toBeNull();
     });

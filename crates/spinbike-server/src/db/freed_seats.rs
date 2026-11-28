@@ -63,8 +63,9 @@ fn select_sql(extra_where: &str) -> String {
 /// The Desk block: every customer-freed booking staff has not acked yet,
 /// for a class that has not started at the gym-local `now` (start
 /// inclusive, like `booking_rules::has_started`), is not a cancelled
-/// occurrence, and that the customer did not book again. Soonest class
-/// first.
+/// occurrence, and that the customer did not book again. Only the customer's
+/// NEWEST booking of a class counts, so cancel -> rebook -> cancel shows one
+/// row (and one "Videne" clears it). Soonest class first.
 pub async fn list_unseen(pool: &SqlitePool, now: chrono::NaiveDateTime) -> Result<Vec<FreedSeat>> {
     let sql = select_sql(
         "AND b.freed_seen_at IS NULL
@@ -74,6 +75,9 @@ pub async fn list_unseen(pool: &SqlitePool, now: chrono::NaiveDateTime) -> Resul
          AND NOT EXISTS (SELECT 1 FROM bookings r
                           WHERE r.template_id = b.template_id AND r.date = b.date
                             AND r.user_id = b.user_id AND r.cancelled_at IS NULL)
+         AND NOT EXISTS (SELECT 1 FROM bookings n
+                          WHERE n.template_id = b.template_id AND n.date = b.date
+                            AND n.user_id = b.user_id AND n.id > b.id)
          ORDER BY b.date, t.start_time, b.cancelled_at, b.id",
     );
     let rows = sqlx::query_as::<_, FreedSeat>(&sql)
@@ -319,5 +323,32 @@ mod tests {
             .await
             .unwrap();
         assert!(listed("2026-12-02 18:00:00").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_rebook_cancel_shows_one_row() {
+        let pool = setup().await;
+        let tid = class(&pool).await;
+        let c = user(&pool, "c@x", "customer").await;
+        let staff = user(&pool, "s@x", "staff").await;
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let b = create_booking(&pool, tid, "2026-12-02", c, None, "manual")
+                .await
+                .unwrap();
+            cancel_booking(&pool, b, Some(c), CancelKind::Customer)
+                .await
+                .unwrap();
+            ids.push(b);
+        }
+        let last = ids[1];
+        let now = at("2026-12-01 10:00:00");
+        let rows = list_unseen(&pool, now).await.unwrap();
+        assert_eq!(
+            rows.iter().map(|r| r.booking_id).collect::<Vec<_>>(),
+            vec![last]
+        );
+        assert!(ack(&pool, last, staff).await.unwrap());
+        assert!(list_unseen(&pool, now).await.unwrap().is_empty());
     }
 }

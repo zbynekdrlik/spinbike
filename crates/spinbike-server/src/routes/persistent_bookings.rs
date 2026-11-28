@@ -146,7 +146,9 @@ async fn set_my_slots(
     .map_err(internal_error)?;
     // #391: seats the customer just freed by ending a slot — tell staff
     // (off the request path; a push failure never fails the save).
-    crate::jobs::freed_seat_push::spawn_notify(&state, change.cancelled_booking_ids);
+    if !change.cancelled_booking_ids.is_empty() {
+        crate::jobs::freed_seat_push::spawn_notify(&state, change.cancelled_booking_ids);
+    }
 
     // Materialise now (idempotent full sweep — the same call the staff POST
     // makes). A sweep failure must not undo the saved subscription: the

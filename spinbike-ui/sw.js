@@ -123,7 +123,8 @@ self.addEventListener('push', (event) => {
 // Only a same-origin, absolute in-app path is ever opened from a payload;
 // anything else falls back to the customer default.
 function safeAppPath(url) {
-    if (typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')) {
+    // A backslash is rejected too: browsers resolve `/\\host` like `//host`.
+    if (typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !url.includes('\\')) {
         return url;
     }
     return '/my/balance';
@@ -150,6 +151,12 @@ self.addEventListener('notificationclick', (event) => {
             for (const client of windowClients) {
                 if (sameAppPath(client.url, target) && 'focus' in client) {
                     return client.focus();
+                }
+            }
+            // Reuse an open app window on another page (e.g. staff on /staff).
+            for (const client of windowClients) {
+                if ('navigate' in client && 'focus' in client) {
+                    return client.navigate(target).then((c) => (c || client).focus());
                 }
             }
             if (clients.openWindow) {

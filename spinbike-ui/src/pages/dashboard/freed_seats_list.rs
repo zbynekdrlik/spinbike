@@ -77,14 +77,20 @@ pub fn FreedSeatsList(txn_refresh: ReadSignal<u32>, lang: ReadSignal<Lang>) -> i
 
     let on_seen = move |booking_id: i64| {
         set_error.set(String::new());
+        // Read before the await: the Desk may unmount meanwhile (staff opened
+        // a card), and a disposed signal must not be read afterwards.
+        let error_text = i18n::t(lang.get_untracked(), "freed_seen_error");
         spawn_local(async move {
             let path = format!("/api/staff/freed-seats/{booking_id}/seen");
             match api::post_no_content(&path, &serde_json::json!({})).await {
-                Ok(()) => set_rows.update(|r| r.retain(|s| s.booking_id != booking_id)),
+                Ok(()) => {
+                    let _ = set_rows.try_update(|r| r.retain(|s| s.booking_id != booking_id));
+                }
                 Err(e) => {
                     logging::warn!("freed-seat ack failed booking_id={booking_id}: {e}");
-                    set_error.set(i18n::t(lang.get_untracked(), "freed_seen_error").to_string());
-                    set_poll.update(|v| *v = v.wrapping_add(1));
+                    // `try_*`: the block may be gone by now — nothing to show.
+                    let _ = set_error.try_set(error_text.to_string());
+                    let _ = set_poll.try_update(|v| *v = v.wrapping_add(1));
                 }
             }
         });
@@ -128,7 +134,7 @@ pub fn FreedSeatsList(txn_refresh: ReadSignal<u32>, lang: ReadSignal<Lang>) -> i
                         </div>
                         <button
                             type="button"
-                            class="btn btn--ghost btn--compact"
+                            class="btn btn--outline btn--compact"
                             data-testid="freed-seat-seen"
                             on:click=move |_| on_seen(id)
                         >
