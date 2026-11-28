@@ -527,6 +527,11 @@ async fn cancel_booking(
         }
     }
     broadcast_occupancy(&state, template_id, &date).await;
+    // #391: a seat the CUSTOMER freed — tell staff (off the request path).
+    // A staff cancel never notifies: staff already knows.
+    if kind == CancelKind::Customer {
+        crate::jobs::freed_seat_push::spawn_notify(&state, vec![booking_id]);
+    }
 
     Ok(StatusCode::NO_CONTENT)
 }

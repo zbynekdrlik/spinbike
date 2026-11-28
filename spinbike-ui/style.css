@@ -1496,6 +1496,40 @@ a.list-row {
     font-weight: 600;
 }
 
+/* ─────────── Freed spinning seats (Desk, #391) ─────────── */
+.freed-seats-list__heading {
+    font-size: 0.95rem;
+    margin: 0 0 0.5rem 0;
+    color: var(--text-muted);
+}
+.freed-seat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s-3);
+    padding: var(--s-2) var(--s-1);
+    border-bottom: 1px solid var(--border);
+}
+.freed-seat-row:last-child { border-bottom: none; }
+.freed-seat-row__text {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--s-2);
+}
+.freed-seat-row__class {
+    font-weight: 600;
+    color: var(--text);
+}
+.freed-seat-row__name { color: var(--text); }
+.freed-seat-row__meta {
+    font-size: var(--fs-sm);
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
 /* ═════════════════════════════════════════════════════════════
    Staff/CEO redesign (v0.10.0)
    ───────────────────────────────────────────────────────────── */

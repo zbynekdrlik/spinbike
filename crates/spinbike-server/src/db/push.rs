@@ -80,6 +80,22 @@ pub async fn list_subscriptions_for_user(
     Ok(rows)
 }
 
+/// Every stored subscription of a live (not deleted, not blocked) STAFF or
+/// ADMIN account — the audience of staff alerts such as a customer-freed
+/// spinning seat (#391). Ordered by user so callers can group per user.
+pub async fn list_staff_subscriptions(pool: &SqlitePool) -> Result<Vec<PushSubscriptionRow>> {
+    let rows = sqlx::query_as::<_, PushSubscriptionRow>(
+        "SELECT s.id, s.user_id, s.endpoint, s.p256dh, s.auth
+           FROM push_subscriptions s
+           JOIN users u ON u.id = s.user_id
+          WHERE u.role IN ('staff', 'admin') AND u.deleted_at IS NULL AND u.blocked = 0
+          ORDER BY s.user_id, s.id",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
 /// True when `user_id` has at least one stored subscription — used by
 /// `/api/push/config` to report the client's "on" state without leaking
 /// endpoint/key material back to the client.

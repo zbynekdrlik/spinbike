@@ -144,6 +144,11 @@ pub(crate) static MIGRATIONS: &[(i64, &str, &str)] = &[
         "bookings: guests count + booking_guest_charges ledger link (host pays for guests, #389)",
         V32_BOOKING_GUESTS,
     ),
+    (
+        33,
+        "bookings: freed_seen_at/freed_seen_by (staff ack of a customer-freed seat, #391)",
+        V33_BOOKINGS_FREED_SEEN,
+    ),
 ];
 
 /// Post-condition checks `db::run_migrations` runs at the end of a
@@ -1362,6 +1367,20 @@ CREATE TABLE booking_guest_charges (
 );
 
 CREATE INDEX idx_booking_guest_charges_booking ON booking_guest_charges(booking_id);
+"#;
+
+// V33: staff ack of a seat the CUSTOMER freed (#391, owner ROZHODNUTÉ
+// 2026-11-28 — the Desk's "Odhlasili sa zo spinningu" block). Purely
+// additive, both columns NULL for every existing row.
+//
+// - `freed_seen_at`: when a staff member clicked "Videne" on the Desk row of
+//   this cancelled booking (server-side, so the ack syncs across devices).
+// - `freed_seen_by`: who clicked it.
+//
+// The "customer-freed" rule itself lives in `db::freed_seats`, not here.
+const V33_BOOKINGS_FREED_SEEN: &str = r#"
+ALTER TABLE bookings ADD COLUMN freed_seen_at TEXT;
+ALTER TABLE bookings ADD COLUMN freed_seen_by INTEGER REFERENCES users(id);
 "#;
 
 #[cfg(test)]
@@ -4760,5 +4779,31 @@ mod tests {
         ] {
             assert!(cols.contains(&c.to_string()), "missing {c}: {cols:?}");
         }
+    }
+
+    /// V33 (#391): the freed-seat ack columns exist and start NULL.
+    #[tokio::test]
+    async fn v33_adds_freed_seen_columns() {
+        let pool = create_memory_pool().await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let uid: i64 =
+            sqlx::query_scalar("INSERT INTO users (email, name) VALUES ('v33@x','v') RETURNING id")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let bid: i64 = sqlx::query_scalar(
+            "INSERT INTO bookings (template_id, date, user_id) VALUES (1, '2026-12-01', ?) RETURNING id",
+        )
+        .bind(uid)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let (seen_at, seen_by): (Option<String>, Option<i64>) =
+            sqlx::query_as("SELECT freed_seen_at, freed_seen_by FROM bookings WHERE id = ?")
+                .bind(bid)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!((seen_at, seen_by), (None, None));
     }
 }

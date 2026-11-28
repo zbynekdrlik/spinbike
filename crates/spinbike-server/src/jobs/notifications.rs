@@ -415,7 +415,7 @@ async fn evaluate_reason(
         };
     }
 
-    let any_sent = send_to_subscriptions(pool, push, user_id, subs, title, body).await?;
+    let any_sent = send_to_subscriptions(pool, push, user_id, subs, title, body, None).await?;
 
     if any_sent {
         db::push::record_notified(pool, user_id, reason).await?;
@@ -443,7 +443,7 @@ pub(crate) async fn send_to_subscriptions_for_user(
     body: &str,
 ) -> Result<bool> {
     let subs = db::push::list_subscriptions_for_user(pool, user_id).await?;
-    send_to_subscriptions(pool, push, user_id, subs, title, body).await
+    send_to_subscriptions(pool, push, user_id, subs, title, body, None).await
 }
 
 /// Send `title`/`body` to a PRE-FETCHED subscription list (so `evaluate_reason`
@@ -451,7 +451,8 @@ pub(crate) async fn send_to_subscriptions_for_user(
 /// query). `user_id` is used only for the pruning warn! log line. Pruning
 /// policy is unchanged from #264: Gone → prune immediately; a run of
 /// `MAX_CONSECUTIVE_FAILURES` non-Sent/non-Gone outcomes → prune the
-/// permanently-broken subscription.
+/// permanently-broken subscription. `url` is the page the notification click
+/// opens (`None` = the customer default, see `PushHandle::send_with_url`).
 pub(crate) async fn send_to_subscriptions(
     pool: &SqlitePool,
     push: &PushHandle,
@@ -459,11 +460,12 @@ pub(crate) async fn send_to_subscriptions(
     subs: Vec<db::push::PushSubscriptionRow>,
     title: &str,
     body: &str,
+    url: Option<&str>,
 ) -> Result<bool> {
     let mut any_sent = false;
     for sub in subs {
         match push
-            .send(&sub.endpoint, &sub.p256dh, &sub.auth, title, body)
+            .send_with_url(&sub.endpoint, &sub.p256dh, &sub.auth, title, body, url)
             .await
         {
             SendOutcome::Sent => {

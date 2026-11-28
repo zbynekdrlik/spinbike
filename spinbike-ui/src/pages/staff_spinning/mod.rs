@@ -15,6 +15,7 @@ use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::api;
+use crate::components::{PushToggle, PushToggleSurface};
 use crate::i18n::{self, DAY_KEYS, Lang};
 use crate::pages::schedule::ClassSlot;
 use crate::util::RequestId;
@@ -85,6 +86,9 @@ pub fn StaffSpinningPage() -> impl IntoView {
 
     view! {
         <h1 class="page-title" data-testid="spin-page-title">{move || i18n::t(lang.get(), "spin_title")}</h1>
+
+        // #391: staff turn on the "a customer freed a seat" push here.
+        <PushToggle surface=PushToggleSurface::StaffSpinning />
 
         {move || {
             let e = error.get();

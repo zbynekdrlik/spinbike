@@ -1,5 +1,6 @@
 pub mod charger;
 pub mod door_health;
+pub mod freed_seat_push;
 pub mod materialiser;
 pub mod notifications;
 pub mod pass_renewal;

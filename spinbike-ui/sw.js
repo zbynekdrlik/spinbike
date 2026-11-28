@@ -113,24 +113,47 @@ self.addEventListener('push', (event) => {
         body: data.body || '',
         icon: '/icon-192.png',
         badge: '/icon-192.png',
+        // #391: a staff "seat freed" push carries the page to open (an
+        // in-app path, e.g. /staff/spinning?t=4&d=2026-12-02).
+        data: { url: safeAppPath(data.url) },
     };
     event.waitUntil(self.registration.showNotification(title, options));
 });
 
-// Clicking the notification focuses an already-open /my/balance tab if one
-// exists, otherwise opens a new one — never leaves a stray blank tab when
-// the app is already open.
+// Only a same-origin, absolute in-app path is ever opened from a payload;
+// anything else falls back to the customer default.
+function safeAppPath(url) {
+    if (typeof url === 'string' && url.startsWith('/') && !url.startsWith('//')) {
+        return url;
+    }
+    return '/my/balance';
+}
+
+// Whether an open window shows `target` (path + query).
+function sameAppPath(clientUrl, target) {
+    try {
+        const u = new URL(clientUrl);
+        return (u.pathname + u.search).startsWith(target);
+    } catch (e) {
+        return false;
+    }
+}
+
+// Clicking the notification focuses an already-open tab of the target page
+// (the payload's `url`, default /my/balance) if one exists, otherwise opens a
+// new one — never leaves a stray blank tab when the app is already open.
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
+    const target = safeAppPath(event.notification.data && event.notification.data.url);
     event.waitUntil(
         clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
             for (const client of windowClients) {
-                if (client.url.includes('/my/balance') && 'focus' in client) {
+                if (sameAppPath(client.url, target) && 'focus' in client) {
                     return client.focus();
                 }
             }
             if (clients.openWindow) {
-                return clients.openWindow('/my/balance');
+                return clients.openWindow(target);
             }
             return undefined;
         })

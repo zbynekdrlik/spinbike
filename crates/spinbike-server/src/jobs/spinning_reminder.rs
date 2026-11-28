@@ -203,7 +203,7 @@ async fn deliver(
     let subs = db::push::list_subscriptions_for_user(pool, user_id).await?;
     if !subs.is_empty() {
         let any_sent = crate::jobs::notifications::send_to_subscriptions(
-            pool, push, user_id, subs, title, body,
+            pool, push, user_id, subs, title, body, None,
         )
         .await?;
         if !any_sent {
