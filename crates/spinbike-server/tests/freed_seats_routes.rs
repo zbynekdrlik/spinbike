@@ -222,3 +222,52 @@ async fn only_the_customer_cancel_pushes_staff() {
         "the staff cancel did not"
     );
 }
+
+/// The customer ending their own slot pushes staff too (one cancelled
+/// booking within 8 days -> one attempt); a slot PUT that cancels nothing
+/// pushes nothing.
+#[tokio::test]
+async fn a_customer_ending_a_slot_pushes_staff() {
+    let app = TestApp::new().await;
+    let endpoint = "https://push.example/staff-device-slot";
+    spinbike_server::db::push::upsert_subscription(&app.pool, app.admin_id, endpoint, "p", "a")
+        .await
+        .unwrap();
+    let day = spinbike_server::util::today_bratislava() + Duration::days(2);
+    let tid = template_on(&app, day).await;
+
+    // Nothing to cancel yet: no push.
+    let (status, _) = app
+        .request(put_json(
+            "/api/my/persistent-bookings",
+            &app.customer_token,
+            &json!({"template_ids": []}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    spinbike_server::db::persistent_bookings::create(&app.pool, app.customer_id, tid)
+        .await
+        .unwrap();
+    booking(&app, tid, day, "persistent").await;
+    let (status, _) = app
+        .request(put_json(
+            "/api/my/persistent-bookings",
+            &app.customer_token,
+            &json!({"template_ids": []}),
+        ))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let mut n = 0;
+    for _ in 0..100 {
+        n = push_attempts(&app, endpoint).await;
+        if n > 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(n, 1, "the freed slot booking pushed staff");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(push_attempts(&app, endpoint).await, 1);
+}

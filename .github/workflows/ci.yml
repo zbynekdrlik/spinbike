@@ -258,7 +258,10 @@ jobs:
 
   e2e:
     name: E2E Tests
-    runs-on: ubuntu-latest
+    # Pinned (#391): ubuntu-latest moved to 26.04, which Playwright 1.59
+    # cannot install browsers on ("does not support chromium on
+    # ubuntu26.04-x64"). Move with a Playwright upgrade that supports it.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # supply-chain-audit is included so a real advisory finding actually
     # blocks deploy-dev/deploy-prod (both `needs: e2e` transitively) rather
@@ -616,7 +619,10 @@ jobs:
   # shipped a broken binary; deploy jobs above are install-only.
   smoke-dev:
     name: Smoke (dev)
-    runs-on: ubuntu-latest
+    # Pinned (#391): ubuntu-latest moved to 26.04, which Playwright 1.59
+    # cannot install browsers on ("does not support chromium on
+    # ubuntu26.04-x64"). Move with a Playwright upgrade that supports it.
+    runs-on: ubuntu-24.04
     needs: deploy-dev
     timeout-minutes: 10
     steps:
@@ -677,7 +683,10 @@ jobs:
 
   smoke-prod:
     name: Smoke (prod)
-    runs-on: ubuntu-latest
+    # Pinned (#391): ubuntu-latest moved to 26.04, which Playwright 1.59
+    # cannot install browsers on ("does not support chromium on
+    # ubuntu26.04-x64"). Move with a Playwright upgrade that supports it.
+    runs-on: ubuntu-24.04
     needs: deploy-prod
     timeout-minutes: 10
     steps:
